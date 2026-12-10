@@ -243,7 +243,7 @@ let S={
   histFilter:'all',formErrors:{},lastSaved:null,lastSavedExitObj:null,
   // Workflow deux téléphones
   stockPurMode:false,comptoirEntries:[],comptoirMinStock:2,
-  comptoirFormOpen:false,comptoirForm:{type:'plume',qty:1,note:''},
+  comptoirFormOpen:false,comptoirForm:{type:'plume',qty:1,note:'',date:tod()},
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -566,7 +566,7 @@ function renderHome(){
   const compAddBtn=el('button','');
   compAddBtn.style.cssText='padding:6px 12px;font-size:12px;font-weight:700;border:1.5px solid var(--green-bd);border-radius:8px;background:white;color:#166534;cursor:pointer;white-space:nowrap';
   compAddBtn.textContent=S.comptoirFormOpen?'✕ Fermer':'+ Réappro';
-  compAddBtn.onclick=()=>{S.comptoirFormOpen=!S.comptoirFormOpen;render();};
+  compAddBtn.onclick=()=>{S.comptoirFormOpen=!S.comptoirFormOpen;if(S.comptoirFormOpen)S.comptoirForm.date=tod();render();};
   compHd.append(compHdLeft,compAddBtn);compSec.appendChild(compHd);
   SHUTTLES.forEach(s=>{
     const qty=calcComptoir(s.id);
@@ -597,14 +597,19 @@ function renderHome(){
     const qIn=el('input','input');qIn.type='number';qIn.min='1';qIn.value=S.comptoirForm.qty;qIn.style.cssText='width:80px;text-align:center;padding:8px;margin-bottom:0';
     qIn.oninput=e=>{S.comptoirForm.qty=parseInt(e.target.value)||1;};
     qRow.append(qLbl,qIn);fDiv.appendChild(qRow);
+    const dRow=div('');dRow.style.cssText='display:flex;align-items:center;gap:10px;margin-bottom:12px';
+    const dLbl=el('span','');dLbl.style.cssText='font-size:13px;color:var(--gray2);min-width:110px';dLbl.textContent='Date :';
+    const dIn=el('input','input');dIn.type='date';dIn.value=S.comptoirForm.date||tod();dIn.style.cssText='flex:1;margin-bottom:0;padding:8px';
+    dIn.oninput=e=>{S.comptoirForm.date=e.target.value;};
+    dRow.append(dLbl,dIn);fDiv.appendChild(dRow);
     const nIn=el('input','input');nIn.type='text';nIn.placeholder='Note (ex: séance du 03/12)';nIn.value=S.comptoirForm.note||'';nIn.style.marginBottom='12px';
     nIn.oninput=e=>{S.comptoirForm.note=e.target.value;};fDiv.appendChild(nIn);
     const btnRow=div('');btnRow.style.cssText='display:flex;gap:8px';
     const valBtn=el('button','save-btn');valBtn.style.flex='1';valBtn.textContent='✓ Valider';
     valBtn.onclick=()=>{
       const qty=parseInt(S.comptoirForm.qty)||0;if(qty<1)return;
-      S.comptoirEntries.push({id:genId('COMPT',S.comptoirEntries),type:S.comptoirForm.type,qty,date:tod(),note:S.comptoirForm.note||''});
-      saveComptoirEntries();S.comptoirFormOpen=false;S.comptoirForm={type:'plume',qty:1,note:''};render();
+      S.comptoirEntries.push({id:genId('COMPT',S.comptoirEntries),type:S.comptoirForm.type,qty,date:S.comptoirForm.date||tod(),note:S.comptoirForm.note||''});
+      saveComptoirEntries();S.comptoirFormOpen=false;S.comptoirForm={type:'plume',qty:1,note:'',date:tod()};render();
     };
     const annBtn=el('button','btn-secondary');annBtn.textContent='Annuler';annBtn.style.flex='1';
     annBtn.onclick=()=>{S.comptoirFormOpen=false;render();};

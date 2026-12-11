@@ -491,7 +491,8 @@ function brandStock(type){
     if(need>0){const k=order.length?order[0]:nk;map.set(k,map.get(k)-need);}
   };
   settle(gen,pool.g);settle(comp,pool.c);
-  return [...names.keys()].map(k=>({brand:names.get(k),gen:Math.max(0,gen.get(k)),comp:Math.max(0,comp.get(k)),genRaw:gen.get(k),compRaw:comp.get(k)}));
+  // La ligne « Non précisée » disparaît d'elle-même quand elle est à zéro
+  return [...names.keys()].filter(k=>k!==nk||gen.get(k)!==0||comp.get(k)!==0).map(k=>({brand:names.get(k),gen:Math.max(0,gen.get(k)),comp:Math.max(0,comp.get(k)),genRaw:gen.get(k),compRaw:comp.get(k)}));
 }
 // Alerte stock bas : autonomie < ALERT_MONTHS mois ; sinon (historique trop court) seuil fixe de secours
 function stockAlert(type){
@@ -732,10 +733,19 @@ function renderHome(){
   welcome.innerHTML='<p style="font-size:15px;color:var(--gray2);line-height:1.6">Bonjour ! Que souhaitez-vous faire ?</p>';
   body.appendChild(welcome);
   const lockRow=div('');lockRow.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-8px 0 14px;padding:8px 12px;border-radius:10px;background:var(--blue-bg);border:1px solid var(--blue-bd);font-size:12px;color:var(--blue);font-weight:600';
-  lockRow.innerHTML='<span>🔓 Mode gestion (stock, réglages, trésorier)</span>';
-  const lockBtn=el('button','');lockBtn.style.cssText='padding:6px 10px;font-size:12px;font-weight:700;border:1.5px solid var(--blue-bd);border-radius:8px;background:white;color:var(--blue);cursor:pointer;white-space:nowrap';lockBtn.textContent='🔒 Verrouiller';
+  lockRow.innerHTML='<span>🔓 Mode gestion actif</span>';
+  const lockBtn=el('button','');lockBtn.style.cssText='padding:6px 10px;font-size:12px;font-weight:700;border:1.5px solid var(--blue-bd);border-radius:8px;background:white;color:var(--blue);cursor:pointer;white-space:nowrap';lockBtn.textContent='🔒 Quitter le mode gestion';
   lockBtn.onclick=()=>{S.unlocked=false;S.mode='home';S.screen='purchase';render();};
   lockRow.appendChild(lockBtn);body.appendChild(lockRow);
+  // Raccourcis directs vers les actions de stock
+  const sc=div('');sc.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px';
+  [['🧮','Corriger le stock','inventory','#fff7ed','#fdba74','#9a3412',true],['➕','Entrée de stock','entry','#eff6ff','var(--blue-bd)','var(--blue)'],['➖','Sortie de stock','exit','#eff6ff','var(--blue-bd)','var(--blue)'],['📋','Historique','history','#eff6ff','var(--blue-bd)','var(--blue)'],['📊','Stock détaillé','dashboard','#eff6ff','var(--blue-bd)','var(--blue)'],['⚙️','Réglages','settings','#eff6ff','var(--blue-bd)','var(--blue)']].forEach(([ic,lb,scr,bg,bd,tx,wide])=>{
+    const b=el('button','');b.style.cssText='padding:14px 8px;border-radius:12px;border:1.5px solid '+bd+';background:'+bg+';color:'+tx+';font-size:14px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px'+(wide?';grid-column:1 / -1;flex-direction:row;justify-content:center;gap:10px':'');
+    b.innerHTML='<span style="font-size:22px">'+ic+'</span><span>'+lb+'</span>';
+    b.onclick=()=>{S.mode='stock';S.stockScreen=scr;S.formErrors={};S.lastSaved=null;render();};
+    sc.appendChild(b);
+  });
+  body.appendChild(sc);
   if(!STORAGE_OK){const sw=div('');sw.style.cssText='margin-bottom:14px;padding:12px 14px;border-radius:12px;background:var(--red-bg);border:2px solid var(--red-bd);color:var(--red);font-size:13px;font-weight:700;line-height:1.5';sw.textContent='⚠️ Le stockage du navigateur est bloqué : les données ne seront pas conservées. Sors du mode navigation privée ou autorise le stockage pour ce site.';body.appendChild(sw);}
 
   const pendingVir=S.orders.filter(o=>o.status==='attente_virement').length;

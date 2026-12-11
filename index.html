@@ -431,7 +431,7 @@ function calcConso(type,brand){
   const bk=(brand===undefined||brand===null)?null:bKey(brand);
   const okB=raw=>bk===null||bKey(raw)===bk||(bk===bKey(BRAND_NONE)&&!cleanBrand(raw));
   S.orders.filter(o=>o.status==='paid'||o.status==='attente_virement').forEach(o=>{const t=new Date(o.paidAt||o.createdAt).getTime();getOrderItems(o).filter(i=>i.shuttleId===type&&okB(i.marque)).forEach(i=>ev.push({t,q:i.qty}));});
-  S.exits.filter(e=>e.type===type&&e.canal!=='stock_vente'&&okB(e.marque||e.fournisseur)).forEach(e=>ev.push({t:new Date(e.date||e.createdAt).getTime(),q:e.qty}));
+  S.exits.filter(e=>e.type===type&&e.canal!=='stock_vente'&&e.canal!=='ajustement'&&okB(e.marque||e.fournisseur)).forEach(e=>ev.push({t:new Date(e.date||e.createdAt).getTime(),q:e.qty}));
   const v=ev.filter(x=>!isNaN(x.t));
   if(v.length===0)return null;
   const days=Math.min(90,Math.max(1,(now-Math.min(...v.map(x=>x.t)))/86400000));
@@ -440,7 +440,7 @@ function calcConso(type,brand){
   return qty/days*30;
 }
 function lastPurchase(type,brand){
-  return S.entries.filter(e=>e.type===type&&(!brand||bKey(entryBrand(e))===bKey(brand))).slice().sort((a,b)=>new Date(b.date||b.createdAt)-new Date(a.date||a.createdAt))[0]||null;
+  return S.entries.filter(e=>e.type===type&&!e.adjust&&(!brand||bKey(entryBrand(e))===bKey(brand))).slice().sort((a,b)=>new Date(b.date||b.createdAt)-new Date(a.date||a.createdAt))[0]||null;
 }
 
 
@@ -669,7 +669,7 @@ function buildMvtCard(m){
   const card=div('movement-card');
   const ind=div('mvt-indicator '+(isEntry?'entry':isSale?'sale':'exit'));ind.textContent=isEntry?'📥':isSale?'💳':'📤';
   const bdy=div('mvt-body');
-  const title=div('mvt-title');title.textContent=isEntry?'Entrée stock':isSale?'Vente – '+(m.name||''):(canal?canal.emoji+' '+canal.label:'Sortie');
+  const title=div('mvt-title');title.textContent=isEntry?(m.adjust?'🧮 Ajustement inventaire':'Entrée stock'):isSale?'Vente – '+(m.name||''):(m.canal==='ajustement'?'🧮 Ajustement inventaire':(canal?canal.emoji+' '+canal.label:'Sortie'));
   const detail=div('mvt-detail');
   let parts=[sh.emoji+' '+sh.label];
   const mbr=showBrand(isEntry?entryBrand(m):(m.marque||''));
@@ -802,6 +802,8 @@ function renderHome(){
     qEl.style.cssText='font-weight:700;font-size:16px;color:'+(isEmpty?'var(--red)':isLow?'var(--amber)':'var(--green)');
     qEl.textContent=(isEmpty||isLow?'⚠️ ':'')+qty+' tube'+(qty!==1?'s':'');
     row.append(lbl,qEl);compSec.appendChild(row);
+    const cbr=brandStock(s.id).filter(b=>b.comp>0);
+    if(cbr.length>0&&(cbr.length>1||showBrand(cbr[0].brand))){const sb=div('');sb.style.cssText='padding:0 14px 8px;font-size:12px;color:var(--gray2);line-height:1.6';sb.innerHTML=cbr.map(b=>'🏷️ '+esc(b.brand)+' : '+b.comp).join('<br>');compSec.appendChild(sb);}
     const rawC=calcComptoirRaw(s.id);
     if(rawC<0){const wn=div('');wn.style.cssText='padding:8px 14px;background:var(--amber-bg);border-top:1px solid var(--amber-bd);font-size:12px;color:var(--amber);line-height:1.5';wn.textContent='⚠️ '+(-rawC)+' vente(s) de plus que de tubes transférés (ventes faites avant le premier réappro ?). Fais un « Comptage » pour corriger.';compSec.appendChild(wn);}
   });
@@ -1293,6 +1295,7 @@ function renderStock(){
   else if(S.stockScreen==='history')renderStockHistory(body);
   else if(S.stockScreen==='bilan')renderStockBilan(body);
   else if(S.stockScreen==='settings')renderStockSettings(body);
+  else if(S.stockScreen==='inventory')renderStockInventory(body);
 }
 
 function renderStockDashboard(body){
@@ -1301,7 +1304,7 @@ function renderStockDashboard(body){
   if(alerts.length>0){const ab=div('alert-box');ab.innerHTML=`<div class="alert-title">⚠️ Stock bas – Commander des volants</div><div class="alert-text">${alerts.map(({s,al})=>`${s.emoji} ${s.full} : <strong>${al.tot} tube(s)</strong> (${al.fallback?'seuil : '+S.minStock:'autonomie ≈ '+fmtMois(al.mois)+(al.need>0?' · commander ≈ '+al.need:'')})`).join('<br>')}</div>`;body.appendChild(ab);}
   body.appendChild(p('sec-label','Stock actuel'));
   const sg=div('stock-grid');
-  SHUTTLES.forEach(s=>{const qty=calcStock(s.id);const status=stockStatus(qty);const c=div('stock-card '+status);c.innerHTML=`<div class="stock-type">${s.emoji} ${s.label}</div><div class="stock-qty">${qty}</div><div class="stock-unit">tube(s) en stock</div>`;sg.appendChild(c);});body.appendChild(sg);
+  SHUTTLES.forEach(s=>{const qty=calcStock(s.id);const status=stockStatus(qty);const c=div('stock-card '+status);c.innerHTML=`<div class="stock-type">${s.emoji} ${s.label}</div><div class="stock-qty">${qty}</div><div class="stock-unit">tube(s) en stock${S.stockPurMode?' général':''}</div>${S.stockPurMode?'<div class="stock-unit" style="margin-top:4px;font-weight:700;color:var(--green)">🛒 Comptoir : '+calcComptoir(s.id)+'</div>':''}`;sg.appendChild(c);});body.appendChild(sg);
   body.appendChild(p('sec-label','Détail par marque'));
   const bcard=div('card');
   SHUTTLES.forEach((s,i)=>{
@@ -1311,17 +1314,88 @@ function renderStockDashboard(body){
     bcard.appendChild(blk);
   });
   body.appendChild(bcard);
+  const invBtn=el('button','btn-secondary');invBtn.style.marginBottom='14px';invBtn.textContent='🧮  Corriger le stock (inventaire)';invBtn.onclick=()=>{S.stockScreen='inventory';render();};body.appendChild(invBtn);
   body.appendChild(p('sec-label','Résumé des mouvements'));
   const rc=div('card');
   const totalEntries=S.entries.reduce((s,e)=>s+e.qty,0);
   const totalSold=S.orders.filter(o=>o.status==='paid'||o.status==='attente_virement').reduce((s,o)=>s+getOrderItems(o).reduce((ss,i)=>ss+i.qty,0),0);
+  const adjQ=S.exits.filter(e=>e.canal==='ajustement').reduce((a,e)=>a+e.qty,0);
   const byCanal=CANAUX.map(c=>({...c,qty:S.exits.filter(e=>e.canal===c.id).reduce((s,e)=>s+e.qty,0)})).filter(c=>c.qty>0);
   const totalStock=SHUTTLES.reduce((s,sh)=>s+calcStock(sh.id),0);
-  [['📥 Total entré',totalEntries+' tube(s)'],['💳 Vendu aux membres',totalSold+' tube(s)'],...byCanal.map(c=>[c.emoji+' '+c.label,c.qty+' tube(s)']),['📦 Stock restant',totalStock+' tube(s)']].forEach(([k,v],i,arr)=>{
+  [['📥 Total entré',totalEntries+' tube(s)'],['💳 Vendu aux membres',totalSold+' tube(s)'],...byCanal.map(c=>[c.emoji+' '+c.label,c.qty+' tube(s)']),...(adjQ>0?[['🧮 Ajustements inventaire (−)',adjQ+' tube(s)']]:[]),['📦 Stock restant',totalStock+' tube(s)']].forEach(([k,v],i,arr)=>{
     const row=div('stat-row');if(i===arr.length-1)row.style.fontWeight='700';row.innerHTML=`<span style="color:var(--gray2)">${k}</span><span style="font-weight:700">${v}</span>`;rc.appendChild(row);
   });body.appendChild(rc);
   const all=buildAllMovements().slice(0,4);
   if(all.length>0){body.appendChild(p('sec-label','Derniers mouvements'));all.forEach(m=>body.appendChild(buildMvtCard(m)));}
+}
+
+// ── Inventaire : corriger le stock par marque (crée des ajustements) ─────────
+function applyInventory(type,targets){
+  let made=0,ts=Date.now();const day=tod();
+  const stamp=()=>new Date(ts++).toISOString();
+  for(let pass=0;pass<6;pass++){
+    let changed=false;
+    targets.forEach(t=>{
+      let row=brandStock(type).find(b=>bKey(b.brand)===bKey(t.brand));
+      if(t.g!==null){
+        const d=t.g-(row?row.genRaw:0);
+        if(d>0){S.entries=[{id:genId('ENT',S.entries),type,qty:d,date:day,marque:t.brand,fournisseur:'',prixAchat:0,note:'Ajustement inventaire',adjust:true,createdAt:stamp()},...S.entries];made++;changed=true;}
+        else if(d<0){S.exits=[{id:genId('SOR',S.exits),type,qty:-d,canal:'ajustement',marque:t.brand,fournisseur:t.brand,eventName:'Ajustement inventaire',responsible:'',date:day,createdAt:stamp(),adjust:true},...S.exits];made++;changed=true;}
+      }
+      if(t.c!==null){
+        row=brandStock(type).find(b=>bKey(b.brand)===bKey(t.brand));
+        const d=t.c-(row?row.compRaw:0);
+        if(d!==0){S.comptoirEntries.push({id:genId('COMPT',S.comptoirEntries),type,qty:d,date:day,note:'Ajustement inventaire',adjust:true,marque:t.brand});made++;changed=true;}
+      }
+    });
+    if(!changed)break;
+  }
+  saveEntries();saveExits();saveComptoirEntries();
+  return made;
+}
+function renderStockInventory(body){
+  setTitle('Inventaire du stock');
+  if(S.invMsg){const sb=div('success-box');sb.innerHTML='<div class="success-icon">✅</div><div class="success-text">'+esc(S.invMsg)+'</div>';body.appendChild(sb);S.invMsg='';}
+  const info=div('card');info.innerHTML='<div style="font-size:13px;line-height:1.6;color:var(--gray)">Compte les tubes <b>réellement présents</b> et saisis le bon nombre pour chaque marque. L\'appli ajoute un <b>ajustement</b> pour corriger l\'écart : il apparaît dans l\'historique (🧮) et tu peux le supprimer. Seules les cases modifiées sont corrigées.</div>';
+  body.appendChild(info);
+  const grid='display:grid;grid-template-columns:1fr 76px'+(S.stockPurMode?' 76px':'')+';gap:8px;align-items:center;';
+  const mk=v=>{const i=el('input','input');i.type='number';i.min='0';i.value=v;i.style.cssText='margin:0;padding:8px 4px;text-align:center;font-size:15px';return i;};
+  const refs=[];
+  SHUTTLES.forEach(sh=>{
+    body.appendChild(p('sec-label',sh.emoji+' '+sh.full));
+    const card=div('card');
+    const hd=div('');hd.style.cssText=grid+'font-size:11px;font-weight:700;color:var(--gray2);margin-bottom:6px';
+    hd.innerHTML='<span>Marque</span><span style="text-align:center">Général</span>'+(S.stockPurMode?'<span style="text-align:center">Comptoir</span>':'');
+    card.appendChild(hd);
+    const f={type:sh.id,rows:[],nw:null};
+    brandStock(sh.id).forEach(b=>{
+      const r=div('');r.style.cssText=grid+'margin-bottom:8px';
+      const lb=el('span','');lb.style.cssText='font-size:14px;font-weight:600;color:var(--gray)';lb.textContent='🏷️ '+b.brand;
+      const gi=mk(b.gen);const ci=S.stockPurMode?mk(b.comp):null;
+      r.append(lb,gi);if(ci)r.appendChild(ci);card.appendChild(r);
+      f.rows.push({brand:b.brand,gi,ci,g0:b.gen,c0:b.comp});
+    });
+    const nr=div('');nr.style.cssText=grid+'margin-top:12px;padding-top:12px;border-top:1px dashed var(--gray-bd)';
+    const nn=el('input','input');nn.type='text';nn.placeholder='➕ Marque';nn.style.cssText='margin:0;padding:8px 10px;font-size:14px';
+    const ng=mk('');ng.placeholder='0';const nc=S.stockPurMode?mk(''):null;if(nc)nc.placeholder='0';
+    nr.append(nn,ng);if(nc)nr.appendChild(nc);card.appendChild(nr);
+    f.nw={nn,ng,nc};refs.push(f);body.appendChild(card);
+  });
+  const btn=el('button','btn-primary');btn.textContent='✓  Enregistrer les corrections';
+  btn.onclick=()=>{
+    let n=0;
+    refs.forEach(f=>{
+      const targets=[];
+      const num=i=>(i&&i.value!=='')?Math.max(0,parseInt(i.value)||0):null;
+      f.rows.forEach(r=>{const g=num(r.gi),c=num(r.ci);targets.push({brand:r.brand,g:(g!==null&&g!==r.g0)?g:null,c:(c!==null&&c!==r.c0)?c:null});});
+      let nm=cleanBrand(f.nw.nn.value);
+      if(nm){const k=knownBrandNames().get(bKey(nm));if(k)nm=k;const g=num(f.nw.ng),c=num(f.nw.nc);if(!targets.some(t=>bKey(t.brand)===bKey(nm)))targets.push({brand:nm,g:g>0?g:null,c:c>0?c:null});}
+      n+=applyInventory(f.type,targets.filter(t=>t.g!==null||t.c!==null));
+    });
+    S.invMsg=n>0?n+' ajustement(s) enregistré(s)':'Aucune différence : rien à corriger';render();
+  };
+  body.appendChild(btn);
+  const back=el('button','btn-secondary');back.style.marginTop='10px';back.textContent='← Retour au stock';back.onclick=()=>{S.stockScreen='dashboard';render();};body.appendChild(back);
 }
 
 function renderStockEntry(body){

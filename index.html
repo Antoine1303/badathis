@@ -216,7 +216,7 @@ const CANAUX=[
   {id:'interclub_loisirs',      label:'Interclub Loisirs',         emoji:'😊', desc:'Loisirs inter-clubs'},
   {id:'tournoi_badathix',       label:'Tournoi Bad\u0027Athix',       emoji:'🏆', desc:'Tournoi du club'},
   {id:'tournoi_interne',        label:'Tournoi Interne',           emoji:'🎯', desc:'Tournoi interne'},
-  {id:'dotation_interclub',     label:'Dotation Interclub',        emoji:'🎁', desc:'Dotation volants'},
+  {id:'dotation_interclub',     label:'Tests de volant',           emoji:'🧪', desc:'Essais de nouvelles marques'},
   {id:'remise_prix',            label:'Remise de Prix',            emoji:'🥇', desc:'Récompenses'},
 ];
 const CANAUX_ALL=CANAUX.concat([{id:'stock_vente',label:'Ancien transfert comptoir (sans effet sur le stock)',emoji:'🛒',desc:''}]);
@@ -296,7 +296,7 @@ function saveCurrent(){try{localStorage.setItem('badathis_current',JSON.stringif
 function clearCurrent(){try{localStorage.removeItem('badathis_current');}catch(_){}}
 
 // ── Sauvegarde JSON (export / restauration) ──────────────────────────────────
-const BACKUP_KEYS=['badathis_orders','badathis_prices','badathis_bank','badathis_stock_entries','badathis_stock_exits','badathis_min_stock','badathis_member_quota','badathis_stock_pur_mode','badathis_comptoir_entries','badathis_comptoir_min_stock','badathis_comptoir_start','badathis_single_stock'];
+const BACKUP_KEYS=['badathis_orders','badathis_prices','badathis_bank','badathis_stock_entries','badathis_stock_exits','badathis_min_stock','badathis_member_quota','badathis_stock_pur_mode','badathis_comptoir_entries','badathis_comptoir_min_stock','badathis_comptoir_start','badathis_single_stock','badathis_initial_base'];
 const STORAGE_OK=(()=>{try{const k='badathis_test';localStorage.setItem(k,'1');localStorage.removeItem(k);return true;}catch(_){return false;}})();
 function buildBackupData(){
   const data={version:1,exportedAt:new Date().toISOString(),club:"Bad'Athis"};
@@ -376,7 +376,7 @@ async function saveAppWithData(){
 // ── Stock calc ────────────────────────────────────────────────────────────────
 function getOrderItems(order){
   if(order.items&&order.items.length>0)return order.items;
-  if(order.shuttleId)return [{shuttleId:order.shuttleId,shuttleLabel:order.shuttleLabel||order.shuttleId,qty:order.qty||0,unitPrice:order.unitPrice||0,subtotal:order.total||0}];
+  if(order.shuttleId)return [{shuttleId:order.shuttleId,shuttleLabel:order.shuttleLabel||order.shuttleId,qty:order.qty||0,unitPrice:order.unitPrice||0,subtotal:order.total||0,marque:order.marque}];
   return[];
 }
 // UN SEUL stock par famille : achats fournisseurs − ventes membres − sorties club (± corrections d'inventaire).
@@ -536,6 +536,86 @@ function readLegacy(){
   try{L.start=JSON.parse(localStorage.getItem('badathis_comptoir_start'));}catch(_){}
   return L;
 }
+
+// ── Reprise sur le STOCK INITIAL (base confirmée par le responsable) ─────────
+// Remplace tous les achats + corrections par le stock initial ci-dessous ; conserve les ventes et les sorties club.
+const INITIAL_STOCK=[
+  {type:'plume',brand:'DC Sports Ice Strike',qty:100,note:'Contrat partenariat'},
+  {type:'plume',brand:'Vina Star',qty:50},
+  {type:'plume',brand:'Taro C01 (size 3)',qty:1},
+  {type:'plume',brand:'Hai Yen S80 (size 4)',qty:5},
+  {type:'hybride',brand:'Le Quang 3in1',qty:100},
+  {type:'hybride',brand:'Hai Yen S90 3in1',qty:24}
+];
+// Reconnaît la marque d'après le texte saisi autrefois (casse, fautes d'espace, libellés ajoutés…) ; '' si inconnue
+function canonBrand(type,raw){
+  const t=String(raw||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'');
+  if(!t)return '';
+  if(type==='plume'){
+    if(/dcsport|icestrike|^dc/.test(t))return 'DC Sports Ice Strike';
+    if(/vina/.test(t))return 'Vina Star';
+    if(/taro/.test(t))return 'Taro C01 (size 3)';
+    if(/haiyen|s80/.test(t))return 'Hai Yen S80 (size 4)';
+  }else{
+    if(/quang/.test(t))return 'Le Quang 3in1';
+    if(/haiyen|s90/.test(t))return 'Hai Yen S90 3in1';
+  }
+  return '';
+}
+function initialBaseDone(){try{return !!localStorage.getItem('badathis_initial_base');}catch(_){return false;}}
+function resetToInitialStock(){
+  snapshotBeforeChange();
+  const COUNTED=o=>o.status==='paid'||o.status==='attente_virement';
+  // date du stock initial = date du plus ancien mouvement connu
+  const ds=[];
+  S.entries.forEach(e=>ds.push(e.date||e.createdAt));S.exits.forEach(e=>ds.push(e.date||e.createdAt));S.orders.forEach(o=>ds.push(o.createdAt));
+  const valid=ds.filter(d=>d&&!isNaN(new Date(d).getTime())).map(d=>new Date(d).getTime());
+  const day=valid.length?new Date(Math.min(...valid)).toISOString().slice(0,10):tod();
+  // 1) achats et corrections actuels remplacés par le stock initial ; transferts comptoir et corrections de sortie retirés
+  S.entries=INITIAL_STOCK.map((r,i)=>({id:'ENT-INIT-'+(i+1),type:r.type,qty:r.qty,date:day,marque:r.brand,fournisseur:'',prixAchat:0,note:'Stock initial'+(r.note?' – '+r.note:''),initial:true,createdAt:new Date(Date.parse(day+'T00:00:00Z')+i).toISOString()}));
+  S.exits=S.exits.filter(e=>e.canal!=='ajustement'&&e.canal!=='stock_vente');
+  // 2) marques des ventes et sorties club ramenées aux 6 marques du stock initial
+  const remain={};INITIAL_STOCK.forEach(r=>{remain[r.type+'|'+r.brand]=r.qty;});
+  const used={};const todo=[];
+  const handle=(type,qty,t,set,raw)=>{
+    const b=canonBrand(type,raw);set(b);
+    if(b){remain[type+'|'+b]-=qty;used[type+'|'+b]=(used[type+'|'+b]||0)+qty;}
+    else todo.push({type,qty,t,set});
+  };
+  S.orders.forEach(o=>{
+    getOrderItems(o).forEach(it=>{
+      const set=b=>{it.marque=b;if(!(o.items&&o.items.length))o.marque=b;};
+      if(COUNTED(o))handle(it.shuttleId,it.qty,new Date(o.paidAt||o.createdAt).getTime(),set,it.marque);
+      else set(canonBrand(it.shuttleId,it.marque));
+    });
+  });
+  S.exits.forEach(e=>handle(e.type,e.qty,new Date(e.date||e.createdAt).getTime(),b=>{e.marque=b;e.fournisseur=b;},e.marque||e.fournisseur));
+  // 3) ventes/sorties anciennes sans marque : rattachées dans l'ordre aux marques les plus utilisées (à corriger par l'inventaire)
+  const order={};
+  ['plume','hybride'].forEach(tp=>{order[tp]=INITIAL_STOCK.filter(r=>r.type===tp).map((r,i)=>({r,i})).sort((a,b)=>((used[tp+'|'+b.r.brand]||0)-(used[tp+'|'+a.r.brand]||0))||(a.i-b.i)).map(x=>x.r.brand);});
+  todo.sort((a,b)=>(a.t||0)-(b.t||0)).forEach(m=>{
+    const list=order[m.type]||[];if(!list.length){m.set('');return;}
+    let pick=list.find(b=>remain[m.type+'|'+b]>=m.qty);
+    if(!pick)pick=list.slice().sort((a,b)=>remain[m.type+'|'+b]-remain[m.type+'|'+a])[0];
+    m.set(pick);remain[m.type+'|'+pick]-=m.qty;
+  });
+  saveOrders(S.orders);saveEntries();saveExits();
+  try{localStorage.setItem('badathis_initial_base',JSON.stringify({at:new Date().toISOString()}));localStorage.removeItem('badathis_notice');}catch(_){}
+  let msg=SHUTTLES.map(sh=>sh.emoji+' '+sh.label+' : '+calcStock(sh.id)+' tubes').join(' · ');
+  const over=[];SHUTTLES.forEach(sh=>brandStock(sh.id).forEach(x=>{if(x.raw<0)over.push(x.brand+' ('+(-x.raw)+' tube(s) sortis/vendus de plus que le stock initial)');}));
+  if(over.length)msg+='. ⚠️ À vérifier : '+over.join(', ');
+  return msg;
+}
+function confirmResetInitial(){
+  const lines=INITIAL_STOCK.map(r=>'• '+(r.type==='plume'?'🪶 ':'⚡ ')+r.brand+' : '+r.qty).join('\n');
+  const tot=INITIAL_STOCK.reduce((a,r)=>a+r.qty,0);
+  if(!confirm('Repartir du STOCK INITIAL ('+tot+' tubes) ?\n\n'+lines+'\n\n• Tous les achats et corrections actuels sont REMPLACÉS par ce stock initial.\n• Les ventes aux membres et les sorties club sont conservées et déduites.\n• Une copie de sécurité est faite avant (Réglages → « Annuler la dernière restauration »).\n\nConfirmer ?'))return false;
+  const res=resetToInitialStock();
+  S.mode='stock';S.stockScreen='inventory';
+  S.invMsg='Stock initial repris. '+res+'. Fais maintenant l\'inventaire physique pour corriger la répartition par marque.';
+  render();return true;
+}
+
 function migrateSingleStock(){
   const embedded=(typeof INIT_DATA!=='undefined'&&INIT_DATA!==null);
   let done=false;try{done=!!localStorage.getItem('badathis_single_stock');}catch(_){}
@@ -686,7 +766,7 @@ function buildMvtCard(m){
   const card=div('movement-card');
   const ind=div('mvt-indicator '+(isEntry?'entry':isSale?'sale':'exit'));ind.textContent=isEntry?'📥':isSale?'💳':'📤';
   const bdy=div('mvt-body');
-  const title=div('mvt-title');title.textContent=isEntry?(m.adjust?'🧮 Correction inventaire':'Achat fournisseur'):isSale?'Vente – '+(m.name||''):(m.canal==='ajustement'?'🧮 Correction inventaire':(canal?'📤 Sortie club – '+canal.label:'Sortie club'));
+  const title=div('mvt-title');title.textContent=isEntry?(m.initial?'📦 Stock initial':m.adjust?'🧮 Correction inventaire':'Achat fournisseur'):isSale?'Vente – '+(m.name||''):(m.canal==='ajustement'?'🧮 Correction inventaire':(canal?'📤 Sortie club – '+canal.label:'Sortie club'));
   const detail=div('mvt-detail');
   let parts=[sh.emoji+' '+sh.label];
   const mbr=showBrand(isEntry?entryBrand(m):(m.marque||''));
@@ -782,6 +862,11 @@ function renderHome(){
   // ── Message de mise à jour (une seule fois) ──
   let _notice='';try{_notice=localStorage.getItem('badathis_notice')||'';}catch(_){}
   if(_notice){const nb=div('');nb.style.cssText='margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--amber-bg);border:2px solid var(--amber-bd);font-size:13px;line-height:1.5;color:#92400e';nb.innerHTML='<b>ℹ️ '+esc(_notice)+'</b>';const okb=el('button','btn-secondary');okb.style.marginTop='10px';okb.textContent='OK, compris';okb.onclick=()=>{try{localStorage.removeItem('badathis_notice');}catch(_){}render();};nb.appendChild(okb);body.appendChild(nb);}
+  if(!initialBaseDone()&&(S.entries.length||S.orders.length||S.exits.length)){
+    const ib=div('');ib.style.cssText='margin-top:16px;padding:14px;border-radius:12px;background:#fff7ed;border:2px solid #fdba74;font-size:13px;line-height:1.6;color:#9a3412';
+    ib.innerHTML='<b>📦 Repartir du stock initial</b><br>Stock initial : Plume — DC Sports Ice Strike 100, Vina Star 50, Taro C01 1, Hai Yen S80 5 · Hybride — Le Quang 3in1 100, Hai Yen S90 3in1 24 (<b>280 tubes</b>). Remplace tous les achats et corrections actuels ; ventes et sorties club conservées.';
+    const ibb=el('button','btn-primary');ibb.style.marginTop='10px';ibb.textContent='Repartir de ce stock initial';ibb.onclick=confirmResetInitial;ib.appendChild(ibb);body.appendChild(ib);
+  }
   // ── Situation du stock ──
   const sitSec=div('');sitSec.style.cssText='margin-top:16px;border-radius:12px;border:2px solid var(--blue-bd);overflow:hidden;background:white';
   const sitHd=div('');sitHd.style.cssText='padding:12px 14px;background:var(--blue-bg)';
@@ -1505,6 +1590,7 @@ function renderStockSettings(body){
   body.appendChild(p('sec-label','Fonctionnement du stock'));
   const purCard=div('card');purCard.innerHTML='<div style="font-size:13px;color:var(--gray);line-height:1.7"><b>Un seul stock par marque :</b><br>📥 Achats fournisseurs <b>+</b><br>💳 Ventes aux membres <b>−</b><br>📤 Sorties club (tournois, entraînements…) <b>−</b><br>🧮 Corrections d\'inventaire <b>±</b><br><br>Le stock « comptoir » n\'existe plus.</div>';
   body.appendChild(purCard);
+  const rsBtn=el('button','btn-secondary');rsBtn.style.marginTop='10px';rsBtn.textContent='📦  Repartir du stock initial (280 tubes)';rsBtn.onclick=confirmResetInitial;body.appendChild(rsBtn);
   body.appendChild(p('sec-label','Alerte stock bas'));
   const alInfo=div('card');alInfo.innerHTML='<div style="font-size:13px;color:var(--gray);line-height:1.6">L\'appli signale <b>« à recommander »</b> quand l\'autonomie estimée passe <b>sous '+ALERT_MONTHS+' mois</b> (par famille et par marque), et propose la quantité à commander pour <b>'+TARGET_MONTHS+' mois</b> d\'avance.</div>';body.appendChild(alInfo);
   const sc=div('card');

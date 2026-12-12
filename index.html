@@ -233,7 +233,7 @@ let S={
   mode:'home', // home | sales | stock
   // Sales
   screen:'purchase',orders:[],prices:{plume:{licencie:16,non_licencie:19},hybride:{licencie:14,non_licencie:17}},bank:{...DEFAULT_BANK},
-  form:{name:'',qtyPlume:1,qtyHybride:0,paymentMethod:'cb',memberType:'licencie'},
+  form:{name:'',newMember:false,qtyPlume:1,qtyHybride:0,paymentMethod:'cb',memberType:'licencie'},
   currentOrder:null,pin:'',pinErr:false,nameErr:false,
   editPrices:{plume:{licencie:16,non_licencie:19},hybride:{licencie:14,non_licencie:17}},editBank:{...DEFAULT_BANK},
   adminTab:'stats',filterMonth:'all',emailSent:false,memberQuota:10,
@@ -975,6 +975,15 @@ function renderSales(){
   else if(S.screen==='admin'){if(!S.unlocked){S.screen='purchase';renderPurchase(body);}else renderAdmin(body);}
 }
 
+// Membres ayant déjà acheté : nom (dernière orthographe) + dernier statut, triés par ordre alphabétique
+function knownBuyers(){
+  const m=new Map();
+  S.orders.slice().sort((a,b)=>new Date(a.createdAt)-new Date(b.createdAt)).forEach(o=>{
+    const n=String(o.name||'').trim();if(!n)return;
+    m.set(bKey(n),{name:n,memberType:o.memberType||'licencie'});
+  });
+  return [...m.values()].sort((a,b)=>a.name.localeCompare(b.name,'fr',{sensitivity:'base'}));
+}
 function renderPurchase(body){
   setTitle('Vente de Volants');
   const memberType=S.form.memberType;const isCB=S.form.paymentMethod==='cb';
@@ -1014,9 +1023,26 @@ function renderPurchase(body){
     body.appendChild(c);
   });
 
-  body.appendChild(p('sec-label','Votre nom'));
-  const inp=el('input','input'+(S.nameErr?' error':''));inp.type='text';inp.placeholder='Prénom Nom';inp.value=S.form.name;inp.oninput=e=>{S.form.name=e.target.value;S.nameErr=false;};body.appendChild(inp);
-  if(S.nameErr)body.appendChild(p('input-err','Veuillez entrer votre nom'));
+  body.appendChild(p('sec-label','Nom du membre'));
+  const buyers=knownBuyers();
+  const showList=buyers.length>0&&!S.form.newMember;
+  if(showList){
+    const msel=el('select','input'+(S.nameErr?' error':''));
+    const o0=el('option');o0.value='';o0.textContent='— Choisir un membre —';msel.appendChild(o0);
+    buyers.forEach(b=>{const o=el('option');o.value=b.name;o.textContent=b.name;if(bKey(b.name)===bKey(S.form.name))o.selected=true;msel.appendChild(o);});
+    const on=el('option');on.value='__new__';on.textContent='➕ Nouveau membre…';msel.appendChild(on);
+    msel.onchange=e=>{
+      const v=e.target.value;S.nameErr=false;
+      if(v==='__new__'){S.form.newMember=true;S.form.name='';}
+      else{S.form.name=v;const b=buyers.find(x=>x.name===v);if(b&&b.memberType)S.form.memberType=b.memberType;}
+      render();
+    };
+    body.appendChild(msel);
+  }else{
+    const inp=el('input','input'+(S.nameErr?' error':''));inp.type='text';inp.placeholder='Prénom Nom (nouveau membre)';inp.value=S.form.name;inp.oninput=e=>{S.form.name=e.target.value;S.nameErr=false;};body.appendChild(inp);
+    if(buyers.length>0){const bk=el('button','btn-secondary');bk.style.marginTop='8px';bk.textContent='← Choisir dans la liste des membres';bk.onclick=()=>{S.form.newMember=false;S.form.name='';render();};body.appendChild(bk);}
+  }
+  if(S.nameErr)body.appendChild(p('input-err','Veuillez choisir ou saisir un nom'));
 
   body.appendChild(p('sec-label','Mode de paiement'));
   const pg=div('pay-grid');
@@ -1042,7 +1068,7 @@ function renderPurchase(body){
     const orderItems=[];
     SHUTTLES.forEach(s=>{const qty=S.form[qKeys[s.id]]||0;if(qty>0){const u=S.prices[s.id][memberType];orderItems.push({shuttleId:s.id,shuttleLabel:s.full,qty,unitPrice:u,subtotal:u*qty,marque:effectiveSaleBrand(s.id,saleBrandOptions(s.id))});}});
     const order={ref:genRef(S.orders),name:S.form.name.trim(),items:orderItems,total,status:isCB?'paid':'attente_virement',paymentMethod:S.form.paymentMethod,memberType:S.form.memberType,createdAt:new Date().toISOString(),paidAt:isCB?new Date().toISOString():null};
-    saveOrders([order,...S.orders]);S.currentOrder=order;S.saleBrand={plume:'',hybride:''};S.form={name:'',qtyPlume:1,qtyHybride:0,paymentMethod:'cb',memberType:'licencie'};S.nameErr=false;S.emailSent=false;S.screen='confirm';saveCurrent();render();
+    saveOrders([order,...S.orders]);S.currentOrder=order;S.saleBrand={plume:'',hybride:''};S.form={name:'',newMember:false,qtyPlume:1,qtyHybride:0,paymentMethod:'cb',memberType:'licencie'};S.nameErr=false;S.emailSent=false;S.screen='confirm';saveCurrent();render();
   };body.appendChild(btn);
 
   const al=div('');al.style.cssText='text-align:center;margin-top:20px';
@@ -1491,7 +1517,53 @@ function renderStockBilan(body){
   const entriesWithPrice=S.entries.filter(e=>e.prixAchat>0&&!e.adjust);
   const hasPrice=entriesWithPrice.length>0;
   if(!hasPrice){
-    const info=div('alert-box');info.innerHTML='<div class="alert-title">ℹ️ Aucun prix d\'achat saisi</div><div class="alert-text">Renseignez le prix d\'achat (€/tube) lors des prochaines entrées de stock pour activer le bilan financier.</div>';body.appendChild(info);
+    const info=div('alert-box');info.innerHTML='<div class="alert-title">ℹ️ Aucun prix d\'achat saisi</div><div class="alert-text">Renseigne les prix dans la carte « Prix d\'achat par marque » juste en dessous pour activer le bilan financier.</div>';body.appendChild(info);
+  }
+  // ── Prix d'achat par marque : appliqué à tous les achats de la marque ──
+  {
+    const groups=[];const gm=new Map();
+    S.entries.filter(e=>!e.adjust).forEach(e=>{
+      const k=e.type+'|'+bKey(entryBrand(e));
+      if(!gm.has(k)){const g={type:e.type,brand:entryBrand(e),qty:0,cost:0,priced:0};gm.set(k,g);groups.push(g);}
+      const g=gm.get(k);g.qty+=e.qty;if(e.prixAchat>0){g.cost+=e.qty*e.prixAchat;g.priced+=e.qty;}
+    });
+    if(groups.length>0){
+      body.appendChild(p('sec-label','Prix d\'achat par marque'));
+      const pc=div('card');
+      const pi=div('');pi.style.cssText='font-size:12px;color:var(--gray2);line-height:1.5;margin-bottom:10px';
+      pi.textContent='Saisis le prix payé par tube, OU le total de la facture : l\'appli calcule le prix par tube et l\'applique à tous les achats de la marque.';pc.appendChild(pi);
+      const num=v=>{const x=parseFloat(String(v).replace(',','.'));return isFinite(x)&&x>0?x:null;};
+      const pgrid='display:grid;grid-template-columns:1fr 84px 84px;gap:8px;align-items:center;';
+      const ph=div('');ph.style.cssText=pgrid+'font-size:11px;font-weight:700;color:var(--gray2);margin-bottom:6px';
+      ph.innerHTML='<span>Marque</span><span style="text-align:center">€ / tube</span><span style="text-align:center">ou total €</span>';pc.appendChild(ph);
+      const prefs=[];
+      groups.forEach(g=>{
+        const avg=g.priced>0?Math.round(g.cost/g.priced*100)/100:null;
+        const r=div('');r.style.cssText=pgrid+'margin-bottom:8px';
+        const lb=el('span','');lb.style.cssText='font-size:13px;font-weight:600;color:var(--gray);line-height:1.3';
+        lb.innerHTML=(g.type==='plume'?'🪶 ':'⚡ ')+esc(g.brand)+'<br><span style="font-weight:400;font-size:11px;color:var(--gray2)">'+g.qty+' tube(s) achetés'+(avg?' · actuel '+fmtEur(avg):' · prix non saisi')+'</span>';
+        const iu=el('input','input');iu.type='text';iu.inputMode='decimal';iu.placeholder='0,00';iu.value=avg!==null?String(avg).replace('.',','):'';iu.style.cssText='margin:0;padding:8px 4px;text-align:center;font-size:14px';
+        const it=el('input','input');it.type='text';it.inputMode='decimal';it.placeholder='facture';it.style.cssText='margin:0;padding:8px 4px;text-align:center;font-size:14px';
+        r.append(lb,iu,it);pc.appendChild(r);prefs.push({g,iu,it,avg});
+      });
+      const sb=el('button','btn-primary');sb.style.marginTop='6px';sb.textContent='✓  Enregistrer les prix';
+      sb.onclick=()=>{
+        let n=0;
+        prefs.forEach(({g,iu,it,avg})=>{
+          const u=num(iu.value),t=num(it.value);
+          let unit=null;
+          if(t!==null&&g.qty>0)unit=t/g.qty;
+          else if(u!==null&&(avg===null||Math.abs(u-avg)>0.004))unit=u;
+          if(unit===null)return;
+          unit=Math.round(unit*10000)/10000;
+          S.entries.forEach(e=>{if(!e.adjust&&e.type===g.type&&bKey(entryBrand(e))===bKey(g.brand)){e.prixAchat=unit;n++;}});
+        });
+        if(n>0){saveEntries();}
+        S.invMsg='';render();
+      };
+      pc.appendChild(sb);
+      body.appendChild(pc);
+    }
   }
   let totalDepenses=0,totalRecettes=0,totalDotations=0,totalStockValeur=0;
   const bilanPerType=SHUTTLES.map(sh=>{
